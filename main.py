@@ -34,6 +34,7 @@ import hdr_export
 import notification
 import settings_window
 import tonemapping
+import tray_win
 import ui
 from capture import MonitorInfo
 
@@ -505,7 +506,7 @@ def main() -> None:
         pystray.MenuItem("Quit", _on_quit),
     )
 
-    _icon = pystray.Icon(
+    _icon = tray_win.Icon(
         name="HDRScreenshot",
         icon=_load_tray_icon(),
         title="HDR Screenshot",
