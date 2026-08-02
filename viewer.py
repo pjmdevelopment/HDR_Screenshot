@@ -5,6 +5,7 @@ Shown after a capture when "After capture → Open editor" is selected.  Lets th
 user annotate the tone-mapped SDR image (rectangle, ellipse, arrow, line, pen,
 highlighter, text, blur/redact, crop) and then **Save** (PNG/JPG), **Copy** to
 the clipboard, or **Pin** the result as a floating always-on-top window.
+**New shot** re-runs the region selection and reuses this window for the result.
 
 Design
 ──────
@@ -21,6 +22,11 @@ Design
     once.  This keeps interaction snappy on 4K while output stays full-res.
 
   • No move/select of committed shapes — use Undo.  (Kept intentionally simple.)
+
+  • "New shot" hands control back to the capture layer via the ``on_new``
+    callback and *withdraws* this window rather than destroying it: if the user
+    cancels the selection the editor comes back untouched, and only a capture
+    that actually reaches ``create_viewer`` replaces it.
 """
 from __future__ import annotations
 
@@ -70,8 +76,18 @@ _TOOLS = [
 
 _MAX_UNDO = 30
 
+# Milliseconds to wait after withdrawing the editor for a "New shot" so the
+# compositor produces an editor-free frame.  Only needed when the window could
+# not be excluded from capture (pre-Windows 10 2004).
+_NEW_SETTLE_MS = 130
+
 # Keep references to floating pinned windows so they are not garbage-collected.
 _pins: list[tk.Toplevel] = []
+
+# The editor that hid itself for a "New shot" and is waiting to be either
+# replaced by the fresh capture or restored if the user cancels.  Only ever
+# touched from the UI thread.
+_pending_replace: "_Viewer | None" = None
 
 
 def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -146,12 +162,14 @@ def _render(base_rgb: Image.Image, shapes: list[dict], scale: float) -> Image.Im
 class _Viewer:
     def __init__(self, root: tk.Misc, image: Image.Image, *,
                  save_folder: str, suggested_name: str, jpg_quality: int,
-                 exclude_fn: Callable[[tk.Misc], bool] | None) -> None:
+                 exclude_fn: Callable[[tk.Misc], bool] | None,
+                 on_new: Callable[[Callable[[], None]], None] | None = None) -> None:
         self._base_full   = image.convert("RGB")
         self._save_folder = save_folder
         self._suggested   = suggested_name
         self._jpg_quality = int(jpg_quality)
         self._exclude_fn  = exclude_fn
+        self._on_new      = on_new
 
         self._shapes: list[dict] = []
         self._undo: list[tuple[Image.Image, list[dict]]] = []
@@ -177,9 +195,10 @@ class _Viewer:
         self._max_h = int(sh * 0.84)
         self._recompute_scale()
 
+        self._excluded = False
         if exclude_fn:
             try:
-                exclude_fn(self._win)
+                self._excluded = bool(exclude_fn(self._win))
             except Exception:
                 pass
 
@@ -189,6 +208,7 @@ class _Viewer:
         self._win.protocol("WM_DELETE_WINDOW", self._win.destroy)
         self._win.bind("<Control-z>", lambda _e: self._do_undo())
         self._win.bind("<Control-y>", lambda _e: self._do_redo())
+        self._win.bind("<Control-n>", lambda _e: self._do_new())
         self._win.bind("<Escape>",    lambda _e: self._win.destroy())
 
     # ── Geometry ───────────────────────────────────────────────────────────
@@ -270,6 +290,11 @@ class _Viewer:
         # Bottom bar: status + actions
         bot = tk.Frame(self._win, bg=_BG, padx=6, pady=6)
         bot.pack(fill="x")
+
+        # "New shot" sits on the left, away from the output actions — it feeds
+        # the editor rather than emitting from it.
+        if self._on_new is not None:
+            self._btn(bot, "✛ New shot", self._do_new, accent=False)
 
         self._status = tk.Label(bot, text="", bg=_BG, fg="#9a9aae", font=_FONT)
         self._status.pack(side="left", padx=4)
@@ -557,6 +582,39 @@ class _Viewer:
         _pin_image(self._win.master, img, self._scale, self._exclude_fn)
         self._flash("Pinned")
 
+    # ── Re-capture ────────────────────────────────────────────────────────────
+
+    def _do_new(self) -> None:
+        """Hide this editor and ask the capture layer for another screenshot.
+        The result opens a fresh editor that takes this window's place; a
+        cancelled selection restores this one via ``_restore``."""
+        global _pending_replace
+        if self._on_new is None or _pending_replace is not None:
+            return
+        self._commit_text_entry()
+        _pending_replace = self
+        self._win.withdraw()
+        delay = 0 if self._excluded else _NEW_SETTLE_MS
+        self._win.after(delay, lambda: self._on_new(self._restore))
+
+    def _restore(self) -> None:
+        """Bring the editor back after a "New shot" that produced no capture."""
+        global _pending_replace
+        if _pending_replace is self:
+            _pending_replace = None
+        try:
+            self._win.deiconify()
+            self._win.lift()
+            self._flash("New shot cancelled")
+        except Exception:
+            pass
+
+    def _discard(self) -> None:
+        try:
+            self._win.destroy()
+        except Exception:
+            pass
+
 
 def _pin_image(root: tk.Misc, img: Image.Image, scale: float,
                exclude_fn: Callable[[tk.Misc], bool] | None) -> None:
@@ -606,7 +664,17 @@ def _close_pin(pin: tk.Toplevel) -> None:
 def create_viewer(root: tk.Misc, image: Image.Image, *,
                   save_folder: str, suggested_name: str = "screenshot",
                   jpg_quality: int = 92,
-                  exclude_fn: Callable[[tk.Misc], bool] | None = None) -> None:
-    """Open the editor for *image*.  Must be called on the UI thread."""
+                  exclude_fn: Callable[[tk.Misc], bool] | None = None,
+                  on_new: Callable[[Callable[[], None]], None] | None = None) -> None:
+    """Open the editor for *image*.  Must be called on the UI thread.
+
+    *on_new* (optional) wires up the "New shot" button: it is called with a
+    ``restore`` callback and should start another capture that ends in a further
+    ``create_viewer``, or invoke ``restore`` if nothing was captured."""
+    global _pending_replace
+    # A capture reached us, so the editor waiting on "New shot" is superseded.
+    old, _pending_replace = _pending_replace, None
+    if old is not None:
+        old._discard()
     _Viewer(root, image, save_folder=save_folder, suggested_name=suggested_name,
-            jpg_quality=jpg_quality, exclude_fn=exclude_fn)
+            jpg_quality=jpg_quality, exclude_fn=exclude_fn, on_new=on_new)

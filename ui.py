@@ -424,10 +424,12 @@ def exclude_from_capture(window: tk.Misc) -> bool:
 
 
 def open_viewer(image, save_folder: str, suggested_name: str = "screenshot",
-                jpg_quality: int = 92) -> None:
+                jpg_quality: int = 92,
+                on_new: Callable | None = None) -> None:
     """Open the annotation editor for *image* (a PIL Image).  Safe to call from
     any thread — the window is built on the UI thread.  No-op if the root is not
-    running yet."""
+    running yet.  *on_new* backs the editor's "New shot" button; see
+    ``viewer.create_viewer``."""
     if not is_running():
         return
     import viewer
@@ -436,7 +438,7 @@ def open_viewer(image, save_folder: str, suggested_name: str = "screenshot",
         viewer.create_viewer(
             _root, image, save_folder=save_folder,
             suggested_name=suggested_name, jpg_quality=jpg_quality,
-            exclude_fn=_exclude_from_capture,
+            exclude_fn=_exclude_from_capture, on_new=on_new,
         )
     run_on_ui(_build)
 

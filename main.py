@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 from datetime import datetime
+from typing import Callable
 
 import pystray
 from PIL import Image
@@ -169,7 +170,27 @@ def _open_preview(frame, c: dict) -> None:
         save_folder=c["save_folder"],
         suggested_name=f"hdr_sdr_{ts}",
         jpg_quality=int(c.get("jpg_quality", 92)),
+        on_new=_new_from_viewer,
     )
+
+
+def _new_from_viewer(on_cancelled: Callable[[], None]) -> None:
+    """Back the editor's "New shot" button: run another region capture that
+    lands straight back in the editor, replacing the window that asked for it.
+
+    Runs the capture on a worker thread — the editor calls this from the UI
+    thread, which ``select_region`` needs free to drive the overlay.  If nothing
+    was captured (cancelled selection, grab failure, another capture already in
+    flight) *on_cancelled* puts the old editor back."""
+    def _work() -> None:
+        opened = False
+        try:
+            opened = _do_region(force_preview=True, force_fresh=True)
+        finally:
+            if not opened:
+                ui.run_on_ui(on_cancelled)
+
+    threading.Thread(target=_work, daemon=True).start()
 
 
 def _hide_toolbar_for_capture() -> bool:
@@ -230,10 +251,17 @@ def _do_fullscreen() -> None:
         _capture_lock.release()
 
 
-def _do_region() -> None:
-    """Capture full frame, show region overlay on correct monitor, crop, save."""
+def _do_region(force_preview: bool = False, force_fresh: bool = False) -> bool:
+    """Capture full frame, show region overlay on correct monitor, crop, save.
+
+    *force_preview* sends the result to the editor regardless of the configured
+    post-capture action, and *force_fresh* rejects any cached frame — both are
+    set when the editor's "New shot" button drives the capture (the editor has
+    just withdrawn itself and must not appear in the new frame).
+
+    Returns True when the capture was handed to the editor."""
     if not _capture_lock.acquire(blocking=False):
-        return
+        return False
     was_visible = False
     try:
         with _config_lock:
@@ -242,13 +270,13 @@ def _do_region() -> None:
         was_visible = _hide_toolbar_for_capture()
         mon = capture.cursor_monitor()
         frame = capture.grab(
-            mon, fresh=was_visible,
+            mon, fresh=was_visible or force_fresh,
             cursor=c.get("capture_cursor", False),
             sdr_white_nits=c.get("sdr_white_nits", 250),
         )
         if frame is None:
             _notify("Capture failed — is dxcam installed?", "Error")
-            return
+            return False
 
         preview = tonemapping.to_sdr(
             frame, method=c["tonemapping"],
@@ -259,14 +287,14 @@ def _do_region() -> None:
         region = ui.select_region(preview, mon, mode=mode, size=size)
 
         if region is None:
-            return                          # user cancelled
+            return False                    # user cancelled
 
         x1, y1, x2, y2 = region
         cropped = frame[y1:y2, x1:x2]
 
-        if c.get("post_capture", "instant") == "preview":
+        if force_preview or c.get("post_capture", "instant") == "preview":
             _open_preview(cropped, c)
-            return
+            return True
 
         sdr_img, notify_path = _process_and_save(
             cropped, mon, c["save_folder"], c["save_mode"], c["tonemapping"],
@@ -279,9 +307,11 @@ def _do_region() -> None:
             f"{label} Region saved → {c['save_folder']}",
             image_path=notify_path,
         )
+        return False
 
     except Exception as exc:
         _notify(f"Error: {exc}", "Error")
+        return False
     finally:
         if was_visible:
             ui.show_toolbar_transient()

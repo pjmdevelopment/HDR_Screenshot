@@ -138,6 +138,25 @@ pyinstaller --onefile --windowed --icon app.ico --add-data "app.ico;." -n HDR_Sc
 
 The executable will be in `dist\HDR_Screenshot.exe` — attach this to a GitHub Release so the [Download](#download) link resolves.
 
+### Release builds (version resource)
+
+To stamp the exe's Properties → Details tab, add the version resource:
+
+```bash
+pyinstaller --onefile --windowed --icon app.ico --add-data "app.ico;." --version-file version_info.txt -n HDR_Screenshot main.py
+```
+
+Bump both the `filevers`/`prodvers` tuples **and** the matching version strings
+in `version_info.txt` before cutting a release. Once `HDR_Screenshot.spec`
+carries `version='version_info.txt'`, rebuilds are just:
+
+```bash
+pyinstaller --noconfirm HDR_Screenshot.spec
+```
+
+> `version_info.txt` and `*.spec` are git-ignored, so they exist only in your
+> working copy — a fresh clone builds with the plain one-liner above.
+
 ## Project structure
 
 ```
