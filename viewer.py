@@ -184,6 +184,8 @@ class _Viewer:
         self._pen_pts: list[tuple[int, int]] = []
         self._preview_ids: list[int] = []
         self._text_entry: tk.Entry | None = None
+        self._undo_btn: tk.Button | None = None
+        self._redo_btn: tk.Button | None = None
 
         # ── Display scale ──────────────────────────────────────────────────
         self._win = tk.Toplevel(root)
@@ -206,8 +208,11 @@ class _Viewer:
         self._render_display()
         self._center()
         self._win.protocol("WM_DELETE_WINDOW", self._win.destroy)
-        self._win.bind("<Control-z>", lambda _e: self._do_undo())
-        self._win.bind("<Control-y>", lambda _e: self._do_redo())
+        # Bound on the Toplevel, which sits in every child widget's bindtags, so
+        # the shortcuts also fire while focus is in the text-annotation Entry.
+        self._win.bind("<Control-z>",       lambda _e: self._do_undo())
+        self._win.bind("<Control-y>",       lambda _e: self._do_redo())
+        self._win.bind("<Control-Shift-Z>", lambda _e: self._do_redo())
         self._win.bind("<Control-n>", lambda _e: self._do_new())
         self._win.bind("<Escape>",    lambda _e: self._win.destroy())
 
@@ -274,8 +279,9 @@ class _Viewer:
                        bd=0, highlightthickness=0).pack(side="left", padx=(8, 2))
 
         tk.Frame(top, bg="#3a3a4d", width=1, height=22).pack(side="left", padx=8)
-        self._btn(top, "↶ Undo", self._do_undo, accent=False)
-        self._btn(top, "↷ Redo", self._do_redo, accent=False)
+        self._undo_btn = self._btn(top, "↶ Undo", self._do_undo, accent=False)
+        self._redo_btn = self._btn(top, "↷ Redo", self._do_redo, accent=False)
+        self._sync_history_buttons()
 
         # Canvas
         self._canvas = tk.Canvas(self._win, width=self._disp_size[0],
@@ -319,10 +325,13 @@ class _Viewer:
         bg = _ACCENT if accent else _BG_HOV
         hov = _ACCENT_H if accent else _BG
         b = tk.Button(parent, text=text, command=cmd, font=_FONT, bg=bg, fg=_FG,
-                      activebackground=hov, activeforeground=_FG, relief="flat",
+                      activebackground=hov, activeforeground=_FG,
+                      disabledforeground="#63637a", relief="flat",
                       bd=0, padx=10, pady=4, cursor="hand2")
         b.pack(side="left", padx=3)
-        b.bind("<Enter>", lambda _e: b.configure(bg=hov))
+        # Skip the hover tint while disabled, or a dead button still lights up.
+        b.bind("<Enter>", lambda _e: b.configure(bg=hov)
+               if str(b["state"]) != "disabled" else None)
         b.bind("<Leave>", lambda _e: b.configure(bg=bg))
         return b
 
@@ -502,7 +511,11 @@ class _Viewer:
     def _snapshot(self) -> tuple[Image.Image, list[dict]]:
         return (self._base_full, [dict(s) for s in self._shapes])
 
-    def _restore(self, snap: tuple[Image.Image, list[dict]]) -> None:
+    # NOTE: this must not be called ``_restore`` — that name belongs to the
+    # "New shot" cancel callback below, and a second definition of it silently
+    # shadowed this one, so every Undo/Redo raised TypeError into Tk's callback
+    # handler (invisible in a --windowed build) and appeared to do nothing.
+    def _apply_snapshot(self, snap: tuple[Image.Image, list[dict]]) -> None:
         base, shapes = snap
         rescale = base is not self._base_full
         self._base_full = base
@@ -510,24 +523,40 @@ class _Viewer:
         if rescale:
             self._recompute_scale()
         self._render_display()
+        self._sync_history_buttons()
 
     def _push_undo(self) -> None:
         self._undo.append(self._snapshot())
         if len(self._undo) > _MAX_UNDO:
             self._undo.pop(0)
         self._redo.clear()
+        self._sync_history_buttons()
 
     def _do_undo(self) -> None:
+        self._commit_text_entry()
         if not self._undo:
             return
         self._redo.append(self._snapshot())
-        self._restore(self._undo.pop())
+        self._apply_snapshot(self._undo.pop())
 
     def _do_redo(self) -> None:
+        self._commit_text_entry()
         if not self._redo:
             return
         self._undo.append(self._snapshot())
-        self._restore(self._redo.pop())
+        self._apply_snapshot(self._redo.pop())
+
+    def _sync_history_buttons(self) -> None:
+        """Grey out Undo/Redo when their stack is empty, so the buttons show
+        whether there is anything to step back to."""
+        for btn, stack in ((self._undo_btn, self._undo),
+                           (self._redo_btn, self._redo)):
+            if btn is None:
+                continue
+            on = bool(stack)
+            btn.configure(state="normal" if on else "disabled",
+                          fg=_FG if on else "#63637a",
+                          cursor="hand2" if on else "")
 
     # ── Rendering ─────────────────────────────────────────────────────────────
 
@@ -587,7 +616,7 @@ class _Viewer:
     def _do_new(self) -> None:
         """Hide this editor and ask the capture layer for another screenshot.
         The result opens a fresh editor that takes this window's place; a
-        cancelled selection restores this one via ``_restore``."""
+        cancelled selection restores this one via ``_restore_window``."""
         global _pending_replace
         if self._on_new is None or _pending_replace is not None:
             return
@@ -595,9 +624,9 @@ class _Viewer:
         _pending_replace = self
         self._win.withdraw()
         delay = 0 if self._excluded else _NEW_SETTLE_MS
-        self._win.after(delay, lambda: self._on_new(self._restore))
+        self._win.after(delay, lambda: self._on_new(self._restore_window))
 
-    def _restore(self) -> None:
+    def _restore_window(self) -> None:
         """Bring the editor back after a "New shot" that produced no capture."""
         global _pending_replace
         if _pending_replace is self:

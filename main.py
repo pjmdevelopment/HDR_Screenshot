@@ -33,7 +33,6 @@ import config as cfg
 import hdr_detect
 import hdr_export
 import notification
-import settings_window
 import tonemapping
 import tray_win
 import ui
@@ -450,7 +449,10 @@ def _load_tray_icon() -> Image.Image:
 def _open_settings() -> None:
     with _config_lock:
         current = dict(_config)
-    settings_window.open_settings(current, _restart_hotkeys_after_save)
+    # Marshals onto the UI thread and builds a Toplevel of the shared root, so
+    # this returns immediately whether it is the tray thread or the toolbar
+    # calling.
+    ui.open_settings(current, _restart_hotkeys_after_save)
 
 
 def _on_settings(_icon, _item) -> None:

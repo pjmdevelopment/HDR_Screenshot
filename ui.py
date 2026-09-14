@@ -35,6 +35,7 @@ import ctypes.wintypes as wt
 import os
 import threading
 import tkinter as tk
+import traceback
 from typing import Callable
 
 from PIL import Image, ImageTk
@@ -136,12 +137,27 @@ def _ui_thread() -> None:
     global _root
     root = tk.Tk()
     root.withdraw()                # the root itself stays invisible forever
+    # Tk swallows exceptions raised inside callbacks (button commands, `after`
+    # jobs, event handlers): the default handler prints to stderr, which a
+    # --windowed build discards, so a broken callback just silently does
+    # nothing.  Route them somewhere we can actually see.
+    root.report_callback_exception = _on_ui_exception
     _root = root
     _build_toolbar()
     if _config.get("show_toolbar", True):
         show_toolbar_transient()       # honour saved state without re-persisting
     _ready.set()
     root.mainloop()
+
+
+def _on_ui_exception(exc_type, exc_value, exc_tb) -> None:
+    """Report an exception raised inside a Tk callback without killing the
+    mainloop (which is what Tk does by default, only far more quietly)."""
+    try:
+        text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        print(f"[ui] unhandled exception in a UI callback:\n{text}")
+    except Exception:
+        pass
 
 
 def is_running() -> bool:
@@ -156,13 +172,21 @@ def stop() -> None:
             pass
 
 
-def run_on_ui(fn: Callable) -> None:
-    """Schedule *fn* to run on the UI thread (no-op if the root is gone)."""
-    if _root is not None:
-        try:
-            _root.after(0, fn)
-        except Exception:
-            pass
+def run_on_ui(fn: Callable) -> bool:
+    """Schedule *fn* to run on the UI thread.
+
+    Returns False when it could not be scheduled (root gone, mainloop dead), so
+    callers that then *block* waiting for the result can bail out instead of
+    waiting forever.
+    """
+    if _root is None:
+        return False
+    try:
+        _root.after(0, fn)
+        return True
+    except Exception as exc:
+        print(f"[ui] could not schedule on UI thread: {exc}")
+        return False
 
 
 # ── Floating toolbar ──────────────────────────────────────────────────────────
@@ -403,15 +427,29 @@ def select_region(
     result: list = [None]
 
     def _build() -> None:
-        def _on_done(res) -> None:
-            result[0] = res
-            done.set()
-        top = overlay_mod.create_overlay(
-            _root, preview, monitor, mode=mode, size=size, on_done=_on_done,
-        )
-        _exclude_from_capture(top)     # keep the overlay out of any capture
+        # If anything here raises, the waiting worker must still be released.
+        # It holds main._capture_lock for the whole call, and that lock is taken
+        # non-blocking — so one silent failure here used to wedge *every* later
+        # capture (tray menu, toolbar and hotkeys alike) until the app was
+        # restarted, with no visible error.
+        built = False
+        try:
+            def _on_done(res) -> None:
+                result[0] = res
+                done.set()
+            top = overlay_mod.create_overlay(
+                _root, preview, monitor, mode=mode, size=size, on_done=_on_done,
+            )
+            _exclude_from_capture(top)     # keep the overlay out of any capture
+            built = True
+        except Exception as exc:
+            print(f"[ui] region overlay failed to build: {exc}")
+        finally:
+            if not built:
+                done.set()
 
-    run_on_ui(_build)
+    if not run_on_ui(_build):
+        return None
     done.wait()
     return result[0]
 
@@ -441,6 +479,22 @@ def open_viewer(image, save_folder: str, suggested_name: str = "screenshot",
             exclude_fn=_exclude_from_capture, on_new=on_new,
         )
     run_on_ui(_build)
+
+
+# ── Settings window ───────────────────────────────────────────────────────────
+
+def open_settings(config: dict, on_save: Callable[[dict], None]) -> None:
+    """Open (or re-focus) the settings window.  Safe to call from any thread —
+    the window is built on the UI thread as a Toplevel of the shared root, so
+    the whole app stays on one Tk interpreter.  See ``settings_window`` for why
+    that matters."""
+    import settings_window
+
+    if not is_running():
+        settings_window.open_standalone(config, on_save)
+        return
+
+    run_on_ui(lambda: settings_window.create_settings(_root, config, on_save))
 
 
 # ── In-app toast ──────────────────────────────────────────────────────────────
