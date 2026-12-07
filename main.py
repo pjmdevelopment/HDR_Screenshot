@@ -171,6 +171,8 @@ def _open_preview(frame, c: dict) -> None:
         jpg_quality=int(c.get("jpg_quality", 92)),
         on_new=_new_from_viewer,
         single_instance=bool(c.get("editor_single_instance", False)),
+        always_on_top=bool(c.get("editor_always_on_top", False)),
+        on_aot_changed=lambda on: _apply_config({"editor_always_on_top": on}),
     )
 
 

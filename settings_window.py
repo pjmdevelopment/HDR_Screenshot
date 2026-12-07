@@ -93,6 +93,15 @@ _HOTKEYS = {
 }
 
 
+# Config keys the Settings window edits — and the only ones its Save writes.
+_OWNED_KEYS = (
+    "save_folder", "save_mode", "tonemapping", "sdr_white_nits",
+    "hotkeys_enabled", "capture_cursor", "post_capture",
+    "editor_single_instance",
+    *(cfg_key for cfg_key, _default in _HOTKEYS.values()),
+)
+
+
 def _format_hotkey(hk: str) -> str:
     """'<ctrl>+<shift>+h'  →  'Ctrl+Shift+H';  '' (cleared)  →  'Not set'"""
     if not hk or not hk.strip():
@@ -571,7 +580,11 @@ def _window_class():
             self._cfg["post_capture"]    = _PC_MODES[self._pc_var.get()]
             self._cfg["editor_single_instance"] = bool(self._single_editor_var.get())
 
-            saved   = dict(self._cfg)
+            # Only the options this window edits.  The rest of self._cfg is a
+            # snapshot from when Settings opened, and writing it back would undo
+            # anything changed meanwhile elsewhere (toolbar mode/size/visibility,
+            # the editor's "Always on top").
+            edits = {k: self._cfg[k] for k in _OWNED_KEYS if k in self._cfg}
             wants_autostart = bool(self._autostart_var.get())
             on_save = self._on_save
             self._close()
@@ -579,6 +592,8 @@ def _window_class():
             # Off the UI thread: writing config, flipping the registry key and
             # re-registering the global hotkeys must not stall the toolbar.
             def _commit() -> None:
+                saved = cfg.load()          # current on-disk state…
+                saved.update(edits)         # …with this window's edits on top
                 try:
                     cfg.save(saved)
                 except Exception as exc:

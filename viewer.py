@@ -251,13 +251,17 @@ class _Viewer:
     def __init__(self, root: tk.Misc, image: Image.Image, *,
                  save_folder: str, suggested_name: str, jpg_quality: int,
                  exclude_fn: Callable[[tk.Misc], bool] | None,
-                 on_new: Callable[[Callable[[], None]], None] | None = None) -> None:
+                 on_new: Callable[[Callable[[], None]], None] | None = None,
+                 always_on_top: bool = False,
+                 on_aot_changed: Callable[[bool], None] | None = None) -> None:
         self._base_full   = image.convert("RGB")
         self._save_folder = save_folder
         self._suggested   = suggested_name
         self._jpg_quality = int(jpg_quality)
         self._exclude_fn  = exclude_fn
         self._on_new      = on_new
+        self._on_aot_changed = on_aot_changed
+        self._start_on_top = bool(always_on_top)
 
         self._shapes: list[dict] = []
         self._undo: list[tuple[Image.Image, list[dict]]] = []
@@ -442,7 +446,7 @@ class _Viewer:
             b.pack_configure(side="right")
             _Tooltip(b, tip)
 
-        self._aot_var = tk.BooleanVar(value=False)
+        self._aot_var = tk.BooleanVar(value=self._start_on_top)
         aot = tk.Checkbutton(bot, text="Always on top", variable=self._aot_var,
                              command=self._on_aot, bg=_BG, fg=_FG, selectcolor=_BG,
                              activebackground=_BG, activeforeground=_FG, font=_FONT,
@@ -454,6 +458,8 @@ class _Viewer:
         self._set_width("M")
         self._set_color(self._color)
         self._set_opacity(_HL_DEFAULT_OPACITY)
+        if self._start_on_top:
+            self._apply_aot()
 
     def _btn(self, parent: tk.Misc, text: str, cmd: Callable,
              accent: bool = True) -> tk.Button:
@@ -502,6 +508,15 @@ class _Viewer:
         self._fill = bool(self._fill_var.get())
 
     def _on_aot(self) -> None:
+        self._apply_aot()
+        # Remember the choice so the next editor opens the same way.
+        if self._on_aot_changed is not None:
+            try:
+                self._on_aot_changed(bool(self._aot_var.get()))
+            except Exception as exc:
+                print(f"[viewer] could not save always-on-top: {exc}")
+
+    def _apply_aot(self) -> None:
         try:
             self._win.attributes("-topmost", bool(self._aot_var.get()))
         except Exception:
@@ -885,7 +900,9 @@ def create_viewer(root: tk.Misc, image: Image.Image, *,
                   jpg_quality: int = 92,
                   exclude_fn: Callable[[tk.Misc], bool] | None = None,
                   on_new: Callable[[Callable[[], None]], None] | None = None,
-                  single_instance: bool = False) -> None:
+                  single_instance: bool = False,
+                  always_on_top: bool = False,
+                  on_aot_changed: Callable[[bool], None] | None = None) -> None:
     """Open the editor for *image*.  Must be called on the UI thread.
 
     *on_new* (optional) wires up the "New shot" button: it is called with a
@@ -893,7 +910,10 @@ def create_viewer(root: tk.Misc, image: Image.Image, *,
     ``create_viewer``, or invoke ``restore`` if nothing was captured.
 
     With *single_instance* every editor already open is closed first, without
-    saving, so only the new capture's editor remains.  Pinned images stay."""
+    saving, so only the new capture's editor remains.  Pinned images stay.
+
+    *always_on_top* sets the initial "Always on top" state, and
+    *on_aot_changed* is told each time the user toggles it."""
     global _pending_replace
     # A capture reached us, so the editor waiting on "New shot" is superseded.
     old, _pending_replace = _pending_replace, None
@@ -906,4 +926,5 @@ def create_viewer(root: tk.Misc, image: Image.Image, *,
             v._discard()
         _viewers.clear()
     _Viewer(root, image, save_folder=save_folder, suggested_name=suggested_name,
-            jpg_quality=jpg_quality, exclude_fn=exclude_fn, on_new=on_new)
+            jpg_quality=jpg_quality, exclude_fn=exclude_fn, on_new=on_new,
+            always_on_top=always_on_top, on_aot_changed=on_aot_changed)
