@@ -27,7 +27,7 @@ Because it captures at the compositor level via DXGI — not through the GDI/Bit
 - **True HDR export** — save a real 10-bit **AVIF** (PQ / Rec.2020) that HDR-aware viewers display with full highlights, not just a tone-mapped SDR PNG. Choose SDR, HDR, or both. Falls back to 16-bit PNG when the AVIF encoder is unavailable.
 - **HDR → SDR tone mapping** with adjustable SDR white point (in nits).
 - **Four tone-mapping algorithms** — Windows/OBS-style (recommended), Windows + highlight roll-off, ACES filmic [test], Reinhard [test].
-- **Post-capture editor** — optionally open captures in a built-in annotator: rectangle, ellipse, arrow, line, pen, highlighter, text, blur/redact, and crop, then Save (PNG/JPG), Copy, or **Pin** as a floating always-on-top window.
+- **Post-capture editor** — optionally open captures in a built-in annotator: rectangle, ellipse, arrow, line, pen, highlighter (translucent, 30/50/70% opacity), text, blur/redact, and crop, then Save (PNG/JPG), Copy, or **Pin** as a floating always-on-top window. Hover any toolbar button for a tooltip.
 - **Cursor capture** — optionally composite the mouse cursor into the shot (off by default).
 - **Auto-copy to clipboard** after every capture.
 - **Fast in-process notifications** — a toast with a screenshot thumbnail, rendered in-process (no PowerShell spawn). Click it to open the file.
@@ -72,9 +72,11 @@ Right-click the tray icon → **Settings…** (or the `⚙` toolbar button).
 | SDR brightness (nits) | SDR white reference level (160–480 nits). Higher = darker output. Recommended: 200–250 |
 | After capture | Save & copy instantly, or open the editor first |
 | Capture cursor | Composite the mouse cursor into captures |
+| Editor always single instance | Each capture that opens the editor closes the editor already open, without saving it |
 | Hotkey — Full screen | Hotkey for full-screen capture |
 | Hotkey — Region | Hotkey for region capture |
 | Hotkey — Window | Hotkey for active-window capture |
+| | Clear any hotkey with its **✕** button (or right-click it) to leave it unset |
 | Enable global hotkeys | Turn global hotkeys on/off (toolbar and tray still work when off) |
 | Start with Windows | Launch automatically on system startup |
 
