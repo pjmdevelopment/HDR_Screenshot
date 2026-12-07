@@ -25,6 +25,7 @@ DEFAULTS: dict = {
     "hotkey_fullscreen": "<ctrl>+<shift>+h",
     "hotkey_region": "<ctrl>+<shift>+r",
     "hotkey_window": "<ctrl>+<shift>+w",   # capture active window (hotkey only)
+                                  # any hotkey may be "" = not set (no shortcut)
     "hotkeys_enabled": True,      # global hotkeys on/off (toolbar/tray work regardless)
     "show_toolbar": True,         # floating toolbar visible — remembered across launches
     "capture_mode": "free",       # region select mode: "free" (drag) | "fixed" (stamp)
@@ -32,6 +33,7 @@ DEFAULTS: dict = {
     "fixed_height": 600,          # stamp-mode box height (px)
     "idle_release_secs": 120,     # release cached cameras after N s idle (0 = never)
     "post_capture": "instant",    # after capture: "instant" (save+copy) | "preview" (editor)
+    "editor_single_instance": False,  # a new capture closes any open editor (unsaved)
     "jpg_quality": 92,            # default JPEG quality used by the editor's Save
     "capture_cursor": False,      # composite the mouse cursor into captures
 }

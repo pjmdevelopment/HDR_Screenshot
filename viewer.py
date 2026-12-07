@@ -89,6 +89,10 @@ _pins: list[tk.Toplevel] = []
 # touched from the UI thread.
 _pending_replace: "_Viewer | None" = None
 
+# Every editor that has been opened and not yet closed, so single-instance mode
+# can close them all when a new capture arrives.  UI thread only.
+_viewers: "list[_Viewer]" = []
+
 
 def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     for name in ("segoeui.ttf", "arial.ttf"):
@@ -215,6 +219,7 @@ class _Viewer:
         self._win.bind("<Control-Shift-Z>", lambda _e: self._do_redo())
         self._win.bind("<Control-n>", lambda _e: self._do_new())
         self._win.bind("<Escape>",    lambda _e: self._win.destroy())
+        _viewers.append(self)
 
     # ── Geometry ───────────────────────────────────────────────────────────
 
@@ -644,6 +649,12 @@ class _Viewer:
         except Exception:
             pass
 
+    def _alive(self) -> bool:
+        try:
+            return bool(self._win.winfo_exists())
+        except Exception:
+            return False
+
 
 def _pin_image(root: tk.Misc, img: Image.Image, scale: float,
                exclude_fn: Callable[[tk.Misc], bool] | None) -> None:
@@ -694,16 +705,26 @@ def create_viewer(root: tk.Misc, image: Image.Image, *,
                   save_folder: str, suggested_name: str = "screenshot",
                   jpg_quality: int = 92,
                   exclude_fn: Callable[[tk.Misc], bool] | None = None,
-                  on_new: Callable[[Callable[[], None]], None] | None = None) -> None:
+                  on_new: Callable[[Callable[[], None]], None] | None = None,
+                  single_instance: bool = False) -> None:
     """Open the editor for *image*.  Must be called on the UI thread.
 
     *on_new* (optional) wires up the "New shot" button: it is called with a
     ``restore`` callback and should start another capture that ends in a further
-    ``create_viewer``, or invoke ``restore`` if nothing was captured."""
+    ``create_viewer``, or invoke ``restore`` if nothing was captured.
+
+    With *single_instance* every editor already open is closed first, without
+    saving, so only the new capture's editor remains.  Pinned images stay."""
     global _pending_replace
     # A capture reached us, so the editor waiting on "New shot" is superseded.
     old, _pending_replace = _pending_replace, None
     if old is not None:
         old._discard()
+    # Forget editors the user has already closed.
+    _viewers[:] = [v for v in _viewers if v._alive()]
+    if single_instance:
+        for v in list(_viewers):
+            v._discard()
+        _viewers.clear()
     _Viewer(root, image, save_folder=save_folder, suggested_name=suggested_name,
             jpg_quality=jpg_quality, exclude_fn=exclude_fn, on_new=on_new)

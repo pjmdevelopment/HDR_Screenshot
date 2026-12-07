@@ -83,8 +83,20 @@ _SM_MODES = {
 _SM_MODES_R = {v: k for k, v in _SM_MODES.items()}
 
 
+_NOT_SET = "Not set"
+
+# Settings row key → (config key, default combo).
+_HOTKEYS = {
+    "fullscreen": ("hotkey_fullscreen", "<ctrl>+<shift>+h"),
+    "region":     ("hotkey_region",     "<ctrl>+<shift>+r"),
+    "window":     ("hotkey_window",     "<ctrl>+<shift>+w"),
+}
+
+
 def _format_hotkey(hk: str) -> str:
-    """'<ctrl>+<shift>+h'  →  'Ctrl+Shift+H'"""
+    """'<ctrl>+<shift>+h'  →  'Ctrl+Shift+H';  '' (cleared)  →  'Not set'"""
+    if not hk or not hk.strip():
+        return _NOT_SET
     parts = hk.split("+")
     out = []
     for p in parts:
@@ -265,6 +277,8 @@ def _window_class():
     FIELD_W = 260
 
     class SettingsWindow(ctk.CTkToplevel):
+        _HK_HINT = "Right-click a shortcut or press ✕ to clear it."
+
         def __init__(self, master, current_cfg: dict,
                      on_save: Callable[[dict], None]) -> None:
             super().__init__(master)
@@ -350,7 +364,7 @@ def _window_class():
                 row=0, column=1, sticky="ew", pady=5)
             ctk.CTkButton(cap, text="Browse…", width=80,
                           command=self._browse_folder).grid(
-                row=0, column=2, padx=(8, 12), pady=5)
+                row=0, column=2, sticky="e", padx=(8, 12), pady=5)
 
             self._row(cap, 1, "Save format")
             self._sm_var = tk.StringVar(
@@ -373,7 +387,19 @@ def _window_class():
                 master=self, value=bool(self._cfg.get("capture_cursor", False)))
             ctk.CTkCheckBox(cap, text="Include the mouse cursor",
                             variable=self._cursor_var).grid(
-                row=3, column=0, columnspan=3, sticky="w", padx=12, pady=(2, 10))
+                row=3, column=0, columnspan=3, sticky="w", padx=12, pady=(2, 4))
+
+            self._single_editor_var = tk.BooleanVar(
+                master=self,
+                value=bool(self._cfg.get("editor_single_instance", False)))
+            ctk.CTkCheckBox(cap, text="Editor always single instance",
+                            variable=self._single_editor_var).grid(
+                row=4, column=0, columnspan=3, sticky="w", padx=12, pady=(4, 0))
+            ctk.CTkLabel(
+                cap, anchor="w", text_color="#7f8da3", font=ctk.CTkFont(size=11),
+                text="A new capture closes the open editor without saving it.").grid(
+                row=5, column=0, columnspan=3, sticky="w", padx=(40, 12),
+                pady=(0, 10))
 
             # ── Image ───────────────────────────────────────────────────────
             img = self._section("Image")
@@ -415,24 +441,36 @@ def _window_class():
 
             self._hk_vars: dict[str, tk.StringVar] = {}
             rows = (
-                ("fullscreen", "Full screen", "hotkey_fullscreen", "<ctrl>+<shift>+h"),
-                ("region",     "Region",      "hotkey_region",     "<ctrl>+<shift>+r"),
-                ("window",     "Window",      "hotkey_window",     "<ctrl>+<shift>+w"),
+                ("fullscreen", "Full screen"),
+                ("region",     "Region"),
+                ("window",     "Window"),
             )
-            for i, (key, label, cfg_key, default) in enumerate(rows, start=1):
+            for i, (key, label) in enumerate(rows, start=1):
+                cfg_key, default = _HOTKEYS[key]
                 self._row(hk, i, label)
                 var = tk.StringVar(
                     master=self,
                     value=_format_hotkey(self._cfg.get(cfg_key, default)))
                 self._hk_vars[key] = var
-                ctk.CTkLabel(hk, textvariable=var, anchor="w").grid(
-                    row=i, column=1, sticky="w", pady=5)
-                ctk.CTkButton(hk, text="Change", width=80,
-                              command=lambda k=key: self._start_capture(k)).grid(
-                    row=i, column=2, padx=(8, 12), pady=5)
+                combo_lbl = ctk.CTkLabel(hk, textvariable=var, anchor="w")
+                combo_lbl.grid(row=i, column=1, sticky="ew", pady=5)
+
+                btns = ctk.CTkFrame(hk, fg_color="transparent")
+                btns.grid(row=i, column=2, padx=(8, 12), pady=5)
+                change = ctk.CTkButton(btns, text="Change", width=80,
+                                       command=lambda k=key: self._start_capture(k))
+                change.pack(side="left")
+                ctk.CTkButton(btns, text="✕", width=30, fg_color="gray30",
+                              hover_color="gray40",
+                              command=lambda k=key: self._clear_hotkey(k)).pack(
+                    side="left", padx=(6, 0))
+
+                # Right-click the combo (or its Change button) to clear it.
+                for w in (combo_lbl, change):
+                    w.bind("<Button-3>", lambda _e, k=key: self._clear_hotkey(k))
 
             self._hk_hint = ctk.CTkLabel(
-                hk, text="", anchor="w", text_color="#7f8da3",
+                hk, text=self._HK_HINT, anchor="w", text_color="#7f8da3",
                 font=ctk.CTkFont(size=11))
             self._hk_hint.grid(row=4, column=0, columnspan=3, sticky="w",
                                padx=12, pady=(0, 10))
@@ -469,12 +507,7 @@ def _window_class():
             """Begin listening for a new hotkey combo for *which*."""
             self._cancel_capture()
 
-            mapping = {
-                "fullscreen": "hotkey_fullscreen",
-                "region":     "hotkey_region",
-                "window":     "hotkey_window",
-            }
-            cfg_key = mapping[which]
+            cfg_key = _HOTKEYS[which][0]
             var = self._hk_vars[which]
             previous = var.get()
             var.set("Press a combo…")
@@ -495,7 +528,7 @@ def _window_class():
                             text="Saved on “Save”.")
                     else:
                         var.set(previous)
-                        self._hk_hint.configure(text="")
+                        self._hk_hint.configure(text=self._HK_HINT)
                 self._ui(_apply)
 
             self._capture_target = which
@@ -509,14 +542,16 @@ def _window_class():
             if capture is not None:
                 capture.stop()
             if target is not None and target in self._hk_vars:
-                key = {"fullscreen": "hotkey_fullscreen",
-                       "region": "hotkey_region",
-                       "window": "hotkey_window"}[target]
-                default = {"hotkey_fullscreen": "<ctrl>+<shift>+h",
-                           "hotkey_region": "<ctrl>+<shift>+r",
-                           "hotkey_window": "<ctrl>+<shift>+w"}[key]
+                key, default = _HOTKEYS[target]
                 self._hk_vars[target].set(
                     _format_hotkey(self._cfg.get(key, default)))
+
+        def _clear_hotkey(self, which: str) -> None:
+            """Unset *which*'s shortcut (applied on Save)."""
+            self._cancel_capture()
+            self._cfg[_HOTKEYS[which][0]] = ""
+            self._hk_vars[which].set(_NOT_SET)
+            self._hk_hint.configure(text="Cleared — saved on “Save”.")
 
         def _ui(self, fn: Callable[[], None]) -> None:
             """Run *fn* on the UI thread, ignoring a window that has gone away."""
@@ -534,6 +569,7 @@ def _window_class():
             self._cfg["hotkeys_enabled"] = bool(self._hotkeys_var.get())
             self._cfg["capture_cursor"]  = bool(self._cursor_var.get())
             self._cfg["post_capture"]    = _PC_MODES[self._pc_var.get()]
+            self._cfg["editor_single_instance"] = bool(self._single_editor_var.get())
 
             saved   = dict(self._cfg)
             wants_autostart = bool(self._autostart_var.get())

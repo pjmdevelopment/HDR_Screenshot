@@ -170,6 +170,7 @@ def _open_preview(frame, c: dict) -> None:
         suggested_name=f"hdr_sdr_{ts}",
         jpg_quality=int(c.get("jpg_quality", 92)),
         on_new=_new_from_viewer,
+        single_instance=bool(c.get("editor_single_instance", False)),
     )
 
 
@@ -402,11 +403,18 @@ def _start_hotkey_listener() -> None:
 
         from pynput import keyboard
 
+        # An empty combo means the user cleared that hotkey in Settings.
+        bindings = (
+            (hk_full,   _do_fullscreen),
+            (hk_region, _do_region),
+            (hk_window, _do_window),
+        )
         hotkeys = {
-            hk_full:   lambda: threading.Thread(target=_do_fullscreen, daemon=True).start(),
-            hk_region: lambda: threading.Thread(target=_do_region,     daemon=True).start(),
-            hk_window: lambda: threading.Thread(target=_do_window,     daemon=True).start(),
+            hk: (lambda fn=fn: threading.Thread(target=fn, daemon=True).start())
+            for hk, fn in bindings if hk and hk.strip()
         }
+        if not hotkeys:
+            return
         try:
             listener = keyboard.GlobalHotKeys(hotkeys)
             listener.start()
